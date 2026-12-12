@@ -12,6 +12,23 @@ public builds.
 - **517342** — tested builds and identified the directional-control problems
   fixed in version 0.0.221.
 
+## 0.0.245 — E3 rendering and installer updates
+
+- Reduce the number of draw calls for the optional **E3 1997** Red Lotus
+  model by drawing compatible triangles together. The original model and
+  gameplay timing are unchanged.
+- Keep supported `deathtrap_native.ini` preferences when updating through
+  Windows Setup, `INSTALL.cmd` or `INSTALL-DECK.sh`. This includes the
+  heroine model, camera, controls, window size and vibration. New options
+  start with the release defaults.
+- Carry over the internal resolution scale (2–4), VSync settings, frame
+  limit, FPS counter and logging preference from `dxwrapper.ini`. The
+  installer updates required compatibility settings and backs up the
+  previous files in `back`.
+- To restore defaults, clear **Keep my game and graphics preferences when
+  updating** in Windows Setup, or use `install.ps1 -ResetSettings` on
+  Windows or `bash INSTALL-DECK.sh --reset-settings` on Steam Deck.
+
 ## 0.0.244 — Inversion saves and camera fixes
 
 - Rebuild **Inversion** when reloading a save through the menu. Flying turtles
