@@ -195,6 +195,97 @@ void CheckRoomFaceProjection() {
   RequireQueue(g_world_quad_mappings.empty(), "A new queue must discard previous mappings");
 }
 
+struct TriangleCapture {
+  std::vector<DWORD> sizes;
+  std::vector<E3Vertex> vertices;
+  bool reject_lists = false;
+};
+HRESULT STDMETHODCALLTYPE CaptureTriangles(void* device, DWORD primitive, DWORD type,
+                                            void* input, DWORD count, DWORD flags) {
+  RequireQueue(type == 3 && flags == 4 && (primitive == 4 || (primitive == 6 && count == 3)),
+               "Unexpected D3D triangle format");
+  auto& capture = *static_cast<TriangleCapture*>(device);
+  if (primitive == 4 && capture.reject_lists) return E_FAIL;
+  const auto* v = static_cast<const E3Vertex*>(input);
+  capture.sizes.push_back(count);
+  capture.vertices.insert(capture.vertices.end(), v, v + count);
+  return S_OK;
+}
+
+void CheckE3Batch() {
+  RequireQueue(g_e3_polygon != nullptr, "E3 hardware draw bridge not installed");
+  E3TriangleBatch batch;
+  TriangleCapture capture;
+  E3Vertex face[3]{};
+  std::vector<E3Vertex> expected;
+  auto submit = [&](float rhw) {
+    for (auto& vertex : face) {
+      vertex.rhw = rhw;
+      vertex.diffuse = static_cast<uint32_t>(expected.size());
+      expected.push_back(vertex);
+    }
+    batch.Submit(CaptureTriangles, &capture, 6, 3, face, 3, 4);
+  };
+  submit(.001f);
+  RequireQueue(capture.sizes.size() == 1, "Non-E3 draw must be immediate");
+  batch.collect = true;
+  submit(.001f);
+  submit(.0011f);
+  submit(.0007f);
+  RequireQueue(capture.sizes == std::vector<DWORD>{3, 6}, "Depth conflict did not split batch");
+  submit(1.f);
+  RequireQueue(capture.sizes.size() == 4, "Screen depth must bypass batching");
+  capture.reject_lists = true;
+  submit(.001f);
+  submit(.001f);
+  batch.Flush();
+  RequireQueue(capture.sizes.size() == 6, "Rejected lists must replay native fans");
+  capture.reject_lists = false;
+  for (int i = 0; i < 65; ++i) submit(.001f);
+  batch.Flush();
+  RequireQueue(capture.sizes == std::vector<DWORD>{3,6,3,3,3,3,192,3} &&
+      capture.vertices.size() == expected.size() &&
+      !std::memcmp(expected.data(), capture.vertices.data(), expected.size()*sizeof(E3Vertex)),
+      "Batch capacity, native order or vertex bytes changed");
+}
+
+struct TriangleCommand { uint32_t flags, count; };
+TriangleCapture queue_capture;
+void __cdecl CapturePolygon(void*) {
+  E3Vertex face[3]{};
+  for (auto& v : face) v.rhw = .001f;
+  g_e3_batch.Submit(CaptureTriangles, &queue_capture, 6, 3, face, 3, 4);
+}
+
+void CheckE3Dispatch() {
+  const auto* table = g_render_queue_callbacks;
+  const auto polygon = g_e3_polygon;
+  const RenderQueueCallback test_table[] = {CapturePolygon};
+  g_render_queue_callbacks = test_table;
+  g_e3_polygon = CapturePolygon;
+  g_world_queue_group = 42;
+  TriangleCommand commands[] = {{2,3}, {4,3}, {5,3}, {4,3}, {4,3}, {4,3}, {2,3}};
+  auto address = [&](size_t i) { return reinterpret_cast<uintptr_t>(commands + i); };
+  g_e3_batch.Record(address(0), address(4));
+  g_e3_batch.Record(address(5), address(7));
+  for (size_t i = 0; i < std::size(commands); ++i) {
+    void* next = commands + i + 1;
+    DispatchRenderQueue(0, commands+i, i+1 == std::size(commands) ? nullptr : &next);
+  }
+  RequireQueue(queue_capture.sizes == std::vector<DWORD>{6,3,3,3,6} && !g_e3_batch.count,
+               "E3 triangles crossed a texture, foreign mesh or queue boundary");
+  for (uint32_t flag : {0x8cu, 0x14u, 0x67u}) {
+    TriangleCommand other{flag,3};
+    RequireQueue(!IsE3SolidTriangle(&other), "Blended or keyed face accepted");
+  }
+  TriangleCommand quad{4,4};
+  RequireQueue(!IsE3SolidTriangle(&quad), "Quad accepted as a triangle");
+  g_world_queue_group = 0;
+  g_e3_batch.range_count = 0;
+  g_e3_polygon = polygon;
+  g_render_queue_callbacks = table;
+}
+
 void CheckDepthGroups(bool expanded) {
   auto* keys = g_dungeon_base + kRenderQueueKeysRva;
   auto* layers = reinterpret_cast<uint16_t*>(expanded ? g_render_queue_arrays[1]
@@ -257,6 +348,8 @@ int wmain(int argc,wchar_t** argv) {
   RequireQueue(InstallWorldRenderQueueDepth(), "Install world queue depth scope");
   RequireQueue(InstallWorldRenderQueueDepth(), "World queue install must be idempotent");
   RequireQueue(InstallWorldQuadProjection(), "Install world quad projection");
+  CheckE3Batch();
+  CheckE3Dispatch();
   CheckBonePresentation();
   CheckProjectiveQuads();
   CheckRoomFaceProjection();

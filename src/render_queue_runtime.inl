@@ -51,7 +51,10 @@ constexpr DungeonDataRva kRoomProjectionRva{
 uintptr_t* g_render_queue_next_cursor = nullptr;
 RenderQueueFlush g_render_queue_reset = nullptr;
 
+#include "e3_triangle_batch.inl"
+
 void __cdecl ResetWorldRenderQueue() {
+  g_e3_batch.range_count = 0;
   g_world_quad_mappings.clear();
   g_render_queue_reset();
 }
@@ -131,7 +134,7 @@ void __cdecl FlushWorldRenderQueue() {
   g_world_queue_group = previous_queue;
 }
 
-void __cdecl DispatchRenderQueue(uint32_t type, void* command) {
+void __cdecl DispatchRenderQueue(uint32_t type, void* command, void* const* next) {
   const uint32_t previous_group = g_world_depth_group;
   const auto* previous_quad = g_current_world_quad;
   g_current_world_quad = nullptr;
@@ -142,18 +145,34 @@ void __cdecl DispatchRenderQueue(uint32_t type, void* command) {
       if (mapping != g_world_quad_mappings.end()) g_current_world_quad = &mapping->second;
     }
   }
+  const bool batch = g_world_queue_group && type == 0 && !g_current_world_quad &&
+      g_render_queue_callbacks[0] == g_e3_polygon && g_e3_batch.Contains(command) &&
+      IsE3SolidTriangle(command);
+  if (!batch) g_e3_batch.Flush();
+  g_e3_batch.collect = batch;
   g_render_queue_callbacks[type](command);
+  g_e3_batch.collect = false;
+  // Finish before the retail end-scene callback, even when the remaining
+  // commands have unregistered types and the dispatcher will skip them.
+  if (batch && (!next || static_cast<const uint8_t*>(*next)[1] != 0))
+    g_e3_batch.Flush();
   g_current_world_quad = previous_quad;
   g_world_depth_group = previous_group;
 }
 
-// Retail has already validated ECX and pushed the command.
+// EDI points at this sorted slot. ESI counts the slots after it.
 __declspec(naked) void RenderQueueDispatchBridge() {
   __asm {
-    push dword ptr [esp+4]
+    xor eax, eax
+    test esi, esi
+    jz last_slot
+    lea eax, [edi+4]
+  last_slot:
+    push eax
+    push dword ptr [esp+8]
     push ecx
     call DispatchRenderQueue
-    add esp, 8
+    add esp, 12
     ret
   }
 }
@@ -167,6 +186,25 @@ std::array<uint8_t, Size> RenderQueueCall(uintptr_t site, uintptr_t target) {
   const auto relative = static_cast<uint32_t>(target - site - 5);
   std::memcpy(bytes.data() + 1, &relative, sizeof(relative));
   return bytes;
+}
+
+void InstallE3BatchDraw() {
+  // The dispatch bridge only uses its lookahead when this exact loop is
+  // present. An unsupported renderer keeps the normal per-face draw path.
+  constexpr std::array<uint8_t, 3> start{{0x4E, 0x8B, 0x07}};
+  constexpr std::array<uint8_t, 13> advance{{
+      0x83,0xC4,4,0x83,0xC7,4,0x8B,0xC6,0x4E,0x85,0xC0,0x7F,0xDA}};
+  if (!MatchesDungeonCode(ActiveDungeonCodeRva(0x65307), start) ||
+      !MatchesDungeonCode(ActiveDungeonCodeRva(0x65321), advance)) return;
+  const auto site = ActiveDungeonCodeRva(0x586B3);
+  const std::array<uint8_t, 6> fan{{0x6A, 6, 0x52, 0xFF, 0x50, 0x74}};
+  const auto replacement = RenderQueueCall<6>(
+      reinterpret_cast<uintptr_t>(g_dungeon_base) + site,
+      reinterpret_cast<uintptr_t>(&E3PolygonBridge));
+  if (MatchesDungeonCode(site, fan) && PatchDungeonCode(site, fan, replacement)) {
+    g_e3_polygon = reinterpret_cast<RenderQueueCallback>(
+        g_dungeon_base + ActiveDungeonCodeRva(0x580F0));
+  }
 }
 
 bool InstallWorldRenderQueueDepth() {
@@ -250,6 +288,7 @@ bool InstallWorldQuadProjection() {
     return false;
   }
   AppendDeathtrapSupportLog("support_world_uv state=projective_quads");
+  InstallE3BatchDraw();
   return true;
 }
 

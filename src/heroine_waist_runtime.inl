@@ -456,6 +456,14 @@ void LogHeroineWaistRuntime(unsigned state,uint32_t resource,void* mesh) {
       names[state],resource,flags,g_dual_heroine_pack.version,static_cast<unsigned>(node),static_cast<unsigned>(parent),parent_resource);
 }
 
+// A mesh adds commands to the arena before the retail depth sort. Keep their
+// addresses, so interleaved scenery and other actors never enter E3 batches.
+struct E3CommandRange {
+  uintptr_t begin;
+  E3CommandRange();
+  ~E3CommandRange();
+};
+
 int __cdecl HookHeroinePrtDraw(void* mesh) {
   uintptr_t node=0,parent=0,registered=0;uint32_t resource=0;
   if (!g_dungeon_base || !SafeReadValue(g_dungeon_base+kPrtCurrentNodeRva,&node) || !node ||
@@ -496,6 +504,7 @@ int __cdecl HookHeroinePrtDraw(void* mesh) {
     // allocate resources while native leaf-render state is already prepared.
     g_dual_heroine_groups[index/240].ready=false;
   }
+  E3CommandRange range;
   if (HeroineBodyStage(resource)<0) return DrawHeroinePartAndChain(mesh,node,resource);
   Matrix3x4 parent_world{},world{};WaistWarp warp{};
   if (!HeroineE3VisualActive()) {
