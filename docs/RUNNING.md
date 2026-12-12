@@ -37,7 +37,7 @@ cannot load them.
 
 ## 3. Display mode and size
 
-The installer queries the current primary display mode in physical pixels and
+On first install, Setup queries the primary display mode in physical pixels and
 writes the result to the installed `deathtrap_native.ini`. This avoids Windows
 DPI scaling turning a 125% or 150% desktop into smaller logical coordinates.
 The runtime itself is Per-Monitor DPI Aware V2. For example, a 2880x1800
@@ -99,6 +99,7 @@ Present, while the page-chain restore receives none. Clear-on-flip remains
 enabled so fog, portals and other intentionally untouched pixels begin black
 instead of retaining an older scene page.
 
+Updates retain supported Native 50 values and the [graphics preferences](WINDOWS-INSTALLER.md#installation-behavior) in dxwrapper.ini.
 The installer preserves any previous `dxwrapper.ini`, `dgVoodoo.conf`,
 `DDraw.dll`, `dxwrapper.dll`, `D3D9.dll` and `D3DImm.dll` in its timestamped
 rollback directory before replacing them.
@@ -399,8 +400,8 @@ DeathVibrationMs=700
 
 `VibrationStrengthPercent` scales the authored event envelopes before their
 left/right motor balance is mixed. `VibrationOutputGainPercent` scales the
-final motor command and clamps it to XInput's hardware maximum. Windows keeps
-the latter at 100%; `INSTALL-DECK.sh` writes 300% because the Deck's haptics
+final motor command and clamps it to XInput's hardware maximum. The default is
+100% on Windows and 300% on Deck because the Deck's haptics
 are much lighter than conventional rumble motors. Events already at the
 XInput maximum cannot be amplified further.
 

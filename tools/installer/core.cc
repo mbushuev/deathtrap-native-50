@@ -109,32 +109,52 @@ std::string Crlf(const std::string& text) {
   if (out.size() < 2 || out.substr(out.size() - 2) != "\r\n") out += "\r\n";
   return out;
 }
-std::string NativeIni(std::string defaults, const std::string& old, bool keep) {
+// Carry over preferences only. Loading a previous DLL path, plugin settings
+// or compatibility switches could bypass the release's rendering backend.
+bool WrapperPreference(const std::string& id, const std::string& value) {
+  if (id == "[dd7to9]ddrawinternalresolutionscale")
+    return value == "2" || value == "3" || value == "4";
+  if (id == "[d3d9]limitperframefps" || id == "[d3d9]forcevsyncmode")
+    return value.size() <= 9 && value.find_first_not_of("0123456789") == std::string::npos;
+  return (id == "[d3d9]enablevsync" || id == "[d3d9]showfpscounter" || id == "[general]disablelogging") &&
+         (value == "0" || value == "1");
+}
+
+std::string MergeIni(const std::string& defaults, const std::string& old, bool keep, bool native) {
+  if (!native && (!keep || old.empty())) return defaults;
   std::map<std::string, std::string> values;
   std::istringstream previous(old); std::string line, section;
   if (keep) while (std::getline(previous, line)) {
-    const std::string clean = Trim(line);
-    if (!clean.empty() && clean.front() == '[') section = Lower(clean);
-    else if (!clean.empty() && clean[0] != '#' && clean[0] != ';') {
-      auto split = clean.find('=');
-      if (split != std::string::npos) values[section + Lower(Trim(clean.substr(0, split)))] = Trim(clean.substr(split + 1));
+    if (line.compare(0, 3, "\xef\xbb\xbf") == 0) line.erase(0, 3);
+    const auto clean = Trim(line.substr(0, line.find_first_of(";#")));
+    if (clean.empty()) continue;
+    if (clean.front() == '[') {
+      section = clean.back() == ']' ? Lower(clean) : "";
+      continue;
     }
+    const auto split = clean.find('=');
+    if (split == std::string::npos || section.empty()) continue;
+    const auto id = section + Lower(Trim(clean.substr(0, split)));
+    const auto value = Trim(clean.substr(split + 1));
+    if (!value.empty() && (native || WrapperPreference(id, value)))
+      values.emplace(id, value);  // First active assignment wins.
   }
-  DEVMODEW mode{}; mode.dmSize = sizeof(mode);
-  Check(EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsWidth >= 640 && mode.dmPelsHeight >= 480, L"Cannot read the primary monitor resolution");
-  if (!keep || old.empty()) {
-    values["[display]windowwidth"] = std::to_string(mode.dmPelsWidth);
-    values["[display]windowheight"] = std::to_string(mode.dmPelsHeight);
+  if (native && (!values.count("[display]windowwidth") || !values.count("[display]windowheight"))) {
+    DEVMODEW mode{}; mode.dmSize = sizeof(mode);
+    Check(EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsWidth >= 640 && mode.dmPelsHeight >= 480, L"Cannot read the primary monitor resolution");
+    values.emplace("[display]windowwidth", std::to_string(mode.dmPelsWidth));
+    values.emplace("[display]windowheight", std::to_string(mode.dmPelsHeight));
   }
   std::istringstream input(defaults); std::string out; section.clear();
   while (std::getline(input, line)) {
-    line = Trim(line);
-    if (!line.empty() && line.front() == '[') section = Lower(line);
-    else if (!line.empty() && line[0] != '#' && line[0] != ';') {
-      auto split = line.find('=');
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const auto clean = Trim(line);
+    if (!clean.empty() && clean.front() == '[') section = Lower(clean);
+    else if (!clean.empty() && clean[0] != '#' && clean[0] != ';') {
+      const auto split = line.find('=');
       if (split != std::string::npos) {
-        auto found = values.find(section + Lower(Trim(line.substr(0, split))));
-        if (found != values.end()) line = line.substr(0, split + 1) + found->second;
+        const auto found = values.find(section + Lower(Trim(line.substr(0, split))));
+        if (found != values.end()) line = line.substr(0, line.find_first_not_of(" \t", split + 1)) + found->second;
       }
     }
     out += line + "\r\n";
@@ -265,7 +285,9 @@ std::wstring Install(const Inspection& game, const std::vector<File>& payload, b
       Check(lock.h != INVALID_HANDLE_VALUE, L"Close the game or other programs using " + change.file.name);
     }
     if (change.existed) change.before = Read(target);
-    if (change.file.name == L"deathtrap_native.ini") change.file.data = Data(NativeIni(Text(change.file.data), Text(change.before), keepSettings));
+    const bool native = change.file.name == L"deathtrap_native.ini";
+    if (native || change.file.name == L"dxwrapper.ini")
+      change.file.data = Data(MergeIni(Text(change.file.data), Text(change.before), keepSettings, native));
     if (change.file.name == L"ASYLUM/keys.cfg") change.file.data = Data(Crlf(Text(change.file.data)));
   }
   SYSTEMTIME now{}; GetLocalTime(&now); wchar_t stamp[80];

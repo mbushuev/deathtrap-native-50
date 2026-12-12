@@ -86,7 +86,7 @@ try {
             Check ($process.ExitCode -eq 0) "EXE installer failed for $name`: $output"
         } else {
             $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass `
-                -File (Join-Path $patch 'install.ps1') -GameDirectory $game |
+                -File (Join-Path $patch 'install.ps1') -GameDirectory $game -ResetSettings |
                 Out-String
             Check ($LASTEXITCODE -eq 0) "Packaged installer failed for $name`: $output"
         }

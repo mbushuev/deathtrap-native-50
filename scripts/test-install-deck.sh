@@ -151,6 +151,29 @@ latest_backup="$(find "$direct_game/back" -mindepth 1 -maxdepth 1 -type d \
 grep -q '^previous install$' "$latest_backup/DINPUT.dll"
 verify_install "$direct_game" 1280 800 1
 
+# Simulate a partial configuration from a prior release.
+printf '\357\273\277[Display]\nWindowWidth=1536\nWindowHeight=864\nMode=windowed\n[models]\n#E3Heroine=0\ne3heroine = 1 ; custom\nE3Heroine=0\n[XInput]\nVibrationOutputGainPercent=170\n' \
+    >"$direct_game/deathtrap_native.ini"
+printf '[Dd7to9]\nDdrawInternalResolutionScale=2\nDdrawUseExternalD3D9=0\n[d3d9]\nEnableVSync=1\n' \
+    >"$direct_game/dxwrapper.ini"
+upgrade_deck() {
+    bash "$installer" --game-dir "$direct_game" --skip-game-hash-check --skip-proton-setup "$@" >/dev/null
+}
+upgrade_deck
+for setting in WindowWidth=1536 WindowHeight=864 Mode=windowed E3Heroine=1 VibrationOutputGainPercent=170 ShowWounds=1; do
+    assert_text_line "$direct_game/deathtrap_native.ini" "$setting"
+done
+assert_text_line "$direct_game/dxwrapper.ini" 'DdrawInternalResolutionScale = 2'
+assert_text_line "$direct_game/dxwrapper.ini" 'DdrawUseExternalD3D9 = 1'
+assert_text_line "$direct_game/dxwrapper.ini" 'EnableVSync = 1'
+upgrade_deck --width 1920 --height 1080
+assert_text_line "$direct_game/deathtrap_native.ini" 'WindowWidth=1920'
+assert_text_line "$direct_game/deathtrap_native.ini" 'WindowHeight=1080'
+assert_text_line "$direct_game/deathtrap_native.ini" 'VibrationOutputGainPercent=170'
+upgrade_deck --reset-settings --width 1280 --height 800
+verify_install "$direct_game" 1280 800 1
+assert_text_line "$direct_game/dxwrapper.ini" 'DdrawInternalResolutionScale = 3'
+
 release_root="$test_root/release"
 if [[ -n "$release_archive" ]]; then
     command -v bsdtar >/dev/null 2>&1 ||

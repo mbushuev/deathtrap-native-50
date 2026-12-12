@@ -89,7 +89,14 @@ def fixture(root):
     (root / 'ASYLUM/config.dat').write_bytes(
         b'RESOLUTION 5RENDERING_PLATFORM 0\r\nD3D_ALLOW_MIPMAP 0\r\nRENDERING_PLATFORM 1\r\nKEEP 7\r\n')
     (root / 'deathtrap_native.ini').write_text(
-        '[Display]\nWindowWidth=1600\nWindowHeight=900\n[Models]\nE3Heroine=1\n', encoding='ascii')
+        '[display]\nWindowWidth=1600\nWindowHeight=900\nMode=windowed\n'
+        '[Models]\n;E3Heroine=0\ne3heroine = 1 ; custom\nE3Heroine=0\n'
+        '[KeyboardMouse]\nCameraRelativeMovement=0\n[XInput]\nCameraRelativeMovement=1\n',
+        encoding='utf-8-sig')
+    (root / 'dxwrapper.ini').write_text(
+        '[General]\nRealDllPath=old.dll\n[Compatibility]\nDd7to9=0\n'
+        '[Dd7to9]\nDdrawInternalResolutionScale = 2\nDdrawClearFlipBackBuffer=0\n'
+        '[d3d9]\nEnableVSync = 1\nShowFPSCounter = 1\n', encoding='ascii')
     (root / 'save.dat').write_bytes(b'preserve my save')
 
 
@@ -139,6 +146,16 @@ def main(exe):
                 check(hashlib.sha256((backups[0] / name).read_bytes()).hexdigest() == before[name], 'Incorrect rollback file: ' + name)
         ini = (game / 'deathtrap_native.ini').read_text()
         check('E3Heroine=1' in ini and 'WindowWidth=1600' in ini and 'WindowHeight=900' in ini, 'Settings not preserved')
+        check('Mode=windowed' in ini and 'ShowWounds=1' in ini, 'Lost display mode or missing new key')
+        check(ini.count('CameraRelativeMovement=0') == ini.count('CameraRelativeMovement=1') == 1,
+              'Shared names leaked across sections')
+        wrapper = (game / 'dxwrapper.ini').read_text()
+        for setting in ('DdrawInternalResolutionScale = 2', 'EnableVSync = 1', 'ShowFPSCounter = 1',
+                        'DdrawClearFlipBackBuffer = 1', 'Dd7to9 = 1', 'RealDllPath = AUTO'):
+            check(setting in wrapper, 'Incorrect wrapper setting: ' + setting)
+        run(exe, '--install', '--accept-unknown', '--game-dir', game)
+        check(ini == (game / 'deathtrap_native.ini').read_text() and wrapper == (game / 'dxwrapper.ini').read_text(),
+              'Second upgrade changed settings')
         config = (game / 'ASYLUM/config.dat').read_bytes()
         check(b'RESOLUTION 5\r\nRENDERING_PLATFORM 13\r\n' in config and config.count(b'RENDERING_PLATFORM') == 1, 'Retail rendering profile invalid')
         check(b'\r\r\n' not in config and b'KEEP 7' in config, 'Retail config formatting damaged')
@@ -147,7 +164,8 @@ def main(exe):
             check((game / 'Native50' / name).is_file(), 'Support/license file missing: ' + name)
         run(exe, '--install', '--accept-unknown', '--reset-settings', '--game-dir', game)
         check('E3Heroine=0' in (game / 'deathtrap_native.ini').read_text(), 'Reset settings option failed')
-        check(len(list((game / 'back').iterdir())) == 2, 'Update overwrote previous rollback copy')
+        check('DdrawInternalResolutionScale = 3' in (game / 'dxwrapper.ini').read_text(), 'Wrapper reset failed')
+        check(len(list((game / 'back').iterdir())) == 3, 'Update overwrote previous rollback copy')
         check(not list(game.glob('.native50-setup-*')), 'Private staging left behind')
         print('PASS: missing/unknown/read-only/locked inputs, Unicode paths, update, backup, settings, saves, E3 payload and rendering config')
         original = exe.read_bytes()

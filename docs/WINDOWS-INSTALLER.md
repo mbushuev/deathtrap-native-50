@@ -30,8 +30,19 @@ requires explicit confirmation. Close the game before installing. A protected
 game directory may require starting the EXE with **Run as administrator**.
 
 The current Native 50 INI values are preserved by default, with newly supported
-keys filled from the release defaults. Unchecking the settings box installs
-defaults at the primary monitor's current physical resolution. The tested
+keys filled from the release defaults. Setup and the ZIP installer match
+section and key names case-insensitively. The first nonempty value wins.
+Both use the new template and keep the following dxwrapper.ini preferences
+when present and valid.
+
+- `[Dd7to9]` `DdrawInternalResolutionScale` (2, 3 or 4)
+- `[d3d9]` `EnableVSync`, `ForceVsyncMode`, `LimitPerFrameFPS` and `ShowFPSCounter`
+- `[General]` `DisableLogging`
+
+The new template supplies loader and compatibility options. Custom comments
+and obsolete entries remain in the backup. Unchecking the settings box or
+passing `-ResetSettings` to install.ps1 installs defaults at the primary
+monitor's current physical resolution. The tested
 keyboard profile and required retail rendering configuration are always
 installed together. The exact known localized GOG Miles music fix is retained.
 The EXE does not replace `DD_CD.EXE`, `Dungeon.dll`, assets or saved games.

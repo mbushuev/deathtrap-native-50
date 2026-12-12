@@ -15,6 +15,7 @@ game_selection=""
 compat_data=""
 display_width=""
 display_height=""
+reset_settings=0
 skip_game_hash_check=0
 skip_proton_setup=0
 
@@ -27,6 +28,7 @@ Options:
   --compat-data PATH          Steam compatdata/245010 directory
   --width PIXELS              Override detected display width
   --height PIXELS             Override detected display height
+  --reset-settings            Restore default game and graphics preferences
   --skip-game-hash-check      Do not warn about untested game binaries
   --skip-proton-setup         Install files without configuring Proton DLLs
   -h, --help                  Show this help
@@ -67,6 +69,10 @@ while (($#)); do
             (($# >= 2)) || die '--height requires a value.'
             display_height="$2"
             shift 2
+            ;;
+        --reset-settings)
+            reset_settings=1
+            shift
             ;;
         --skip-game-hash-check)
             skip_game_hash_check=1
@@ -336,13 +342,15 @@ detect_display_size() {
     printf '1280 800\n'
 }
 
+explicit_size=1
 if [[ -z "$display_width" ]]; then
+    explicit_size=0
     read -r display_width display_height < <(detect_display_size)
 fi
 
 stamp="$(date +%Y%m%d-%H%M%S-%3N)"
-backup_dir="$game_dir/back/deathtrap-native50-steamdeck-$stamp"
-mkdir -p -- "$backup_dir"
+mkdir -p -- "$game_dir/back"
+backup_dir="$(mktemp -d "$game_dir/back/deathtrap-native50-steamdeck-$stamp-XXXXXX")"
 
 backup_if_present() {
     local relative="$1" source backup_name
@@ -368,7 +376,63 @@ for legacy_log in deathtrap_native_render.log deathtrap_native_present.log; do
     fi
 done
 
+merge_ini() {
+    local name="$1" previous=/dev/null temporary native=0
+    if [[ "$name" == deathtrap_native.ini ]]; then native=1; fi
+    if ((!reset_settings)) && [[ -f "$backup_dir/$name" ]]; then
+        previous="$backup_dir/$name"
+    fi
+    temporary="$(mktemp "$game_dir/.ini-XXXXXX")"
+    LC_ALL=C awk -v native="$native" -v width="$display_width" \
+        -v height="$display_height" -v resize="$explicit_size" '
+        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+        # Do not import loader, plugin or compatibility switches.
+        function preference(id, v) {
+            if (id == "[dd7to9]ddrawinternalresolutionscale") return v ~ /^[234]$/
+            if (id == "[d3d9]limitperframefps" || id == "[d3d9]forcevsyncmode")
+                return v ~ /^[0-9]+$/ && length(v) <= 9
+            return (id == "[general]disablelogging" || id == "[d3d9]enablevsync" ||
+                    id == "[d3d9]showfpscounter") && v ~ /^[01]$/
+        }
+        FNR == 1 { section = "" }
+        {
+            sub(/\r$/, "")
+            sub(/^\357\273\277/, "")
+            clean = $0
+            sub(/[;#].*$/, "", clean)
+            clean = trim(clean)
+            pos = index(clean, "=")
+            if (substr(clean, 1, 1) == "[") {
+                section = clean ~ /\]$/ ? tolower(clean) : ""
+            } else if (pos && section != "") {
+                id = section tolower(trim(substr(clean, 1, pos-1)))
+                v = trim(substr(clean, pos+1))
+                if (FILENAME == ARGV[1]) {
+                    if (v != "" && !(id in saved) && (native || preference(id, v))) saved[id] = v
+                    next
+                }
+                if (native && id == "[display]windowwidth") { v = width; widths++ }
+                if (native && id == "[display]windowheight") { v = height; heights++ }
+                if (native && id == "[xinput]vibrationoutputgainpercent") { v = 300; gains++ }
+                if (id in saved && !(native && resize && id ~ /^\[display\]window(width|height)$/))
+                    v = saved[id]
+                match($0, /^[^=]*=[ \t]*/)
+                $0 = substr($0, 1, RLENGTH) v
+            }
+            if (FILENAME == ARGV[2]) printf "%s\r\n", $0
+        }
+        END { if (native && (widths != 1 || heights != 1 || gains != 1)) exit 42 }
+    ' "$previous" "${source_files[$name]}" >"$temporary" || {
+        rm -f -- "$temporary"
+        die "Could not merge settings for $name."
+    }
+    mv -- "$temporary" "$game_dir/$name"
+}
+
+merge_ini deathtrap_native.ini
+merge_ini dxwrapper.ini
 for destination in "${!source_files[@]}"; do
+    [[ "$destination" == *.ini ]] && continue
     cp -- "${source_files[$destination]}" "$game_dir/$destination"
 done
 
@@ -388,33 +452,6 @@ remove_local_final_backend() {
 remove_local_final_backend D3D9.dll
 remove_local_final_backend D3DImm.dll
 remove_local_final_backend dgVoodoo.conf
-
-rewrite_native_ini() {
-    local source="$1" width="$2" height="$3" vibration_gain="$4" temporary
-    temporary="$(mktemp)"
-    awk -v width="$width" -v height="$height" -v gain="$vibration_gain" '
-        { sub(/\r$/, "") }
-        /^[[:space:]]*WindowWidth[[:space:]]*=/ {
-            sub(/[0-9]+[[:space:]]*$/, width); width_count++
-        }
-        /^[[:space:]]*WindowHeight[[:space:]]*=/ {
-            sub(/[0-9]+[[:space:]]*$/, height); height_count++
-        }
-        /^[[:space:]]*VibrationOutputGainPercent[[:space:]]*=/ {
-            sub(/[0-9]+[[:space:]]*$/, gain); vibration_gain_count++
-        }
-        { lines[NR] = $0 }
-        END {
-            if (width_count != 1 || height_count != 1 ||
-                vibration_gain_count != 1) exit 42
-            for (i = 1; i <= NR; i++) printf "%s\r\n", lines[i]
-        }
-    ' "$source" >"$temporary" || {
-        rm -f -- "$temporary"
-        die 'Display or vibration settings were not found exactly once in deathtrap_native.ini.'
-    }
-    mv -- "$temporary" "$source"
-}
 
 rewrite_retail_config() {
     local source="$1" split_file rewritten
@@ -460,8 +497,6 @@ rewrite_retail_config() {
     rm -f -- "$split_file"
 }
 
-rewrite_native_ini "$game_dir/deathtrap_native.ini" \
-    "$display_width" "$display_height" 300
 awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' \
     "$keys_source" >"$keys_destination"
 rewrite_retail_config "$retail_config"
@@ -525,8 +560,11 @@ fi
 
 printf 'Installed Deathtrap Native 50 into: %s\n' "$game_dir"
 printf 'Game directory selection: %s\n' "$game_selection"
-printf 'Configured display size: %sx%s\n' "$display_width" "$display_height"
-printf 'Configured vibration output gain: 300%%\n'
+if ((reset_settings)); then
+    printf 'Installed default INI settings.\n'
+else
+    printf 'Kept existing game and graphics preferences and added new defaults.\n'
+fi
 printf 'Rollback copy: %s\n' "$backup_dir"
 if ((proton_configured)); then
     printf 'Configured Proton to load Native 50 and Dd7to9, with D3D9 rendered by Proton/DXVK.\n'

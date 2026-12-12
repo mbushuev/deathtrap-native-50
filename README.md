@@ -228,6 +228,23 @@ installer build target; neither the installer nor gameplay has been tested on
 a real Windows 7 system, and patch operation on that OS is not guaranteed.
 The ZIP and `INSTALL-DECK.sh` remain available for Steam Deck.
 
+### Updating without losing preferences
+
+Run Setup, INSTALL.cmd or INSTALL-DECK.sh as usual. Each installer keeps
+the values of supported settings in `deathtrap_native.ini`, including the
+heroine model, controls, window size and vibration. New options get release
+defaults. The installer also carries over the internal resolution scale (2–4),
+VSync settings, frame limit, FPS counter and logging preference in
+`dxwrapper.ini`. The patch supplies the required compatibility settings.
+Previous files, including custom comments, are backed up under `back`.
+
+To restore defaults, clear **Keep my game and graphics preferences when
+updating** in Setup, run `install.ps1 -ResetSettings` or use
+`bash INSTALL-DECK.sh --reset-settings`. On Deck, explicit `--width` and
+`--height` override the saved size even when keeping other preferences.
+
+### Windows ZIP installation
+
 **No separate dgVoodoo download or setup is required.** The release already
 contains the tested dgVoodoo 2.86.2 x86 runtime and graphics configuration.
 
@@ -243,7 +260,7 @@ For the alternative Windows script installation:
 backs up any existing patch, dgVoodoo, control and rendering files, and then
 installs the complete tested setup.
 
-The installer detects the current primary monitor in physical pixels (not
+On a fresh installation, Setup detects the current primary monitor in physical pixels (not
 DPI-scaled logical pixels) and records that size in `deathtrap_native.ini`.
 The default `borderless` mode uses a desktop-sized borderless window without
 switching the monitor's physical video mode. The native-canvas layer creates
@@ -292,10 +309,10 @@ not edit Steam's user configuration or global Proton settings. The Deck path
 keeps clear-on-flip enabled to erase untouched fog and portal pixels, while a
 Native 50 flip policy hides only the internal page-restore presentation. This
 preserves the intended ~50 FPS cadence without exposing stale scene pages.
-It also raises the final vibration output gain from the Windows default of
-100% to 300%; individual motor values saturate safely at XInput's maximum.
+The default vibration output gain is 300% on Deck and 100% on Windows.
+Individual motor values saturate safely at XInput's maximum.
 
-The built-in Deck display is configured as `1280x800`. For an external display
+The built-in Deck display defaults to `1280x800`. For an external display
 or an explicit Gamescope resolution, pass both dimensions, for example:
 
 ```sh
@@ -330,7 +347,7 @@ prefix and its registry have been created.
 
 The presentation mode is controlled only by the installed
 `deathtrap_native.ini`. For example, on a 2880x1800 primary monitor the
-installer writes:
+installer uses these initial values
 
 ```ini
 [Display]
@@ -346,7 +363,7 @@ WindowHeight=1800
   `WindowWidth` by `WindowHeight`. For example, use `1280` by `720` for a
   720p window.
 
-The installer replaces the dimensions from the template with the detected
+On first install the window dimensions default to the detected
 primary-monitor resolution. They therefore also provide a sensible starting
 size if the user later changes `Mode` to `windowed`. Restart the game after
 changing any display value.
