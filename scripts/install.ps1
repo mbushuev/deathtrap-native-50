@@ -8,6 +8,7 @@ param(
     [string]$DxWrapperConfigPath = '',
     [string]$DgVoodooRuntimeDirectory = '',
     [string]$DgVoodooConfigPath = '',
+    [switch]$ResetSettings,
     [switch]$SkipGameHashCheck
 )
 
@@ -259,7 +260,8 @@ if (-not $KeysPath) {
 }
 $keysSource = (Resolve-Path -LiteralPath $KeysPath).Path
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$backup = Join-Path $game "back\deathtrap-native50-overlay-$stamp"
+$backupId = [guid]::NewGuid().ToString('N')
+$backup = Join-Path $game "back\deathtrap-native50-overlay-$stamp-$backupId"
 $keys = Join-Path $game 'ASYLUM\keys.cfg'
 $retailConfig = Join-Path $game 'ASYLUM\config.dat'
 
@@ -391,31 +393,74 @@ namespace DeathtrapInstaller {
     }
 }
 
-function Set-NativeDisplayResolution {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)][int]$Width,
-        [Parameter(Mandatory = $true)][int]$Height
-    )
-
-    $text = [System.IO.File]::ReadAllText($Path)
-    foreach ($setting in @(
-        @('WindowWidth', $Width),
-        @('WindowHeight', $Height)
-    )) {
-        $pattern = '(?m)^(\s*' + [regex]::Escape($setting[0]) +
-            '\s*=\s*)\d+\s*$'
-        if (-not [regex]::IsMatch($text, $pattern)) {
-            throw "Display setting was not found in ${Path}: $($setting[0])"
-        }
-        $text = [regex]::Replace(
-            $text, $pattern, '${1}' + [string]$setting[1], 1)
+function Test-WrapperPreference($Id, $Value) {
+    # Never carry forward loader, plugin or compatibility switches.
+    switch ($Id) {
+        '[Dd7to9]DdrawInternalResolutionScale' { return $Value -match '^[234]$' }
+        '[d3d9]ForceVsyncMode' { return $Value -match '^[0-9]{1,9}$' }
+        '[d3d9]LimitPerFrameFPS' { return $Value -match '^[0-9]{1,9}$' }
+        '[d3d9]EnableVSync' { return $Value -match '^[01]$' }
+        '[d3d9]ShowFPSCounter' { return $Value -match '^[01]$' }
+        '[General]DisableLogging' { return $Value -match '^[01]$' }
     }
-    $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
-    [System.IO.File]::WriteAllText($Path, $text, $utf8NoBom)
+    return $false
+}
+
+function Merge-InstallerIni($Source, $Destination, $Native) {
+    $values = @{}
+    $section = ''
+    if (-not $ResetSettings -and [System.IO.File]::Exists($Destination)) {
+        foreach ($line in [System.IO.File]::ReadAllLines($Destination)) {
+            $clean = ($line -replace '[#;].*$', '').Trim()
+            if ($clean.StartsWith('[')) {
+                $section = if ($clean.EndsWith(']')) { $clean } else { '' }
+            } elseif ($section -and $clean -match '^([^=]+)=(.+)$') {
+                $id = $section + $Matches[1].Trim()
+                $value = $Matches[2].Trim()
+                if ($value -and -not $values.ContainsKey($id) -and
+                        ($Native -or (Test-WrapperPreference $id $value))) {
+                    $values[$id] = $value
+                }
+            }
+        }
+    }
+    if ($Native -and (-not $values.ContainsKey('[Display]WindowWidth') -or
+                      -not $values.ContainsKey('[Display]WindowHeight'))) {
+        $size = Get-NativePrimaryDisplayResolution
+        foreach ($axis in @('Width', 'Height')) {
+            $id = '[Display]Window' + $axis
+            if (-not $values.ContainsKey($id)) { $values[$id] = $size[$axis] }
+        }
+    }
+    # Keep release comments and new keys. Match by section as well as key.
+    $section = ''
+    $found = @{}
+    $lines = [System.IO.File]::ReadAllLines($Source)
+    for ($i = 0; $i -lt $lines.Length; $i++) {
+        $line = $lines[$i]
+        if ($line.Trim().StartsWith('[')) {
+            $section = $line.Trim()
+        } elseif ($line -match '^(\s*([^#;=]+?)\s*=\s*)') {
+            $id = $section + $Matches[2].Trim()
+            if ($values.ContainsKey($id)) {
+                $found[$id] = $true
+                $lines[$i] = $Matches[1] + $values[$id]
+            }
+        }
+    }
+    if ($Native -and (-not $found.ContainsKey('[Display]WindowWidth') -or
+                      -not $found.ContainsKey('[Display]WindowHeight'))) {
+        throw "Missing display dimensions in $Source"
+    }
+    return ($lines -join "`r`n") + "`r`n"
 }
 
 if ($PSCmdlet.ShouldProcess($game, 'Install Deathtrap Native 50 overlay')) {
+    $iniDestination = Join-Path $game 'deathtrap_native.ini'
+    $dxDestination = Join-Path $game 'dxwrapper.ini'
+    $nativeText = Merge-InstallerIni $ini $iniDestination $true
+    $wrapperText = Merge-InstallerIni $dxConfigSource $dxDestination $false
+    $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
     New-Item -ItemType Directory -Force -Path $backup | Out-Null
     $backupFiles = @(
         'DINPUT.dll',
@@ -479,18 +524,11 @@ if ($PSCmdlet.ShouldProcess($game, 'Install Deathtrap Native 50 overlay')) {
     if (Test-Path -LiteralPath $modelDelta -PathType Leaf) {
         Copy-Item -LiteralPath $modelDelta -Destination (Join-Path $game 'native50-e3-model.n50p') -Force
     }
-    $iniDestination = Join-Path $game 'deathtrap_native.ini'
     if (-not $dll.Equals($dllDestination,
             [System.StringComparison]::OrdinalIgnoreCase)) {
         Copy-Item -LiteralPath $dll -Destination $dllDestination -Force
     }
-    if (-not $ini.Equals($iniDestination,
-            [System.StringComparison]::OrdinalIgnoreCase)) {
-        Copy-Item -LiteralPath $ini -Destination $iniDestination -Force
-    }
-    $nativeDisplay = Get-NativePrimaryDisplayResolution
-    Set-NativeDisplayResolution -Path $iniDestination `
-        -Width $nativeDisplay.Width -Height $nativeDisplay.Height
+    [System.IO.File]::WriteAllText($iniDestination, $nativeText, $utf8NoBom)
     foreach ($wrapper in $dgVoodooPayload) {
         Copy-Item -LiteralPath (Join-Path $dgRuntime $wrapper.Name) `
             -Destination (Join-Path $game $wrapper.Name) -Force
@@ -499,8 +537,7 @@ if ($PSCmdlet.ShouldProcess($game, 'Install Deathtrap Native 50 overlay')) {
         Copy-Item -LiteralPath (Join-Path $dxRuntime $wrapper.Name) `
             -Destination (Join-Path $game $wrapper.Name) -Force
     }
-    Copy-Item -LiteralPath $dxConfigSource `
-        -Destination (Join-Path $game 'dxwrapper.ini') -Force
+    [System.IO.File]::WriteAllText($dxDestination, $wrapperText, $utf8NoBom)
     Copy-Item -LiteralPath $dgConfigSource `
         -Destination (Join-Path $game 'dgVoodoo.conf') -Force
     if (-not (Test-Path -LiteralPath $keys)) {
@@ -545,9 +582,11 @@ if ($PSCmdlet.ShouldProcess($game, 'Install Deathtrap Native 50 overlay')) {
     if ($gogMusicImportRedirectRequired) {
         Write-Host 'Enabled the installed GOG OGG soundtrack for this localization.'
     }
-    Write-Host (
-        'Configured the current primary monitor resolution: ' +
-        "$($nativeDisplay.Width)x$($nativeDisplay.Height).")
+    if ($ResetSettings) {
+        Write-Host 'Installed default INI settings.'
+    } else {
+        Write-Host 'Kept existing game and graphics preferences and added new defaults.'
+    }
     Write-Host 'Applied the required Direct3D rendering profile.'
     Write-Host "Rollback copy: $backup"
 }

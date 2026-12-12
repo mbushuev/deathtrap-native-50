@@ -50,6 +50,18 @@ The EXE also restores previous files automatically if setup fails or is
 cancelled. Its rollback folder includes RESTORE.txt with recovery instructions.
 An installation to a protected folder may require Run as administrator.
 
+UPDATING A PREVIOUS INSTALLATION
+
+Setup, INSTALL.cmd and INSTALL-DECK.sh keep supported deathtrap_native.ini
+values and add new settings with their defaults. They also keep your internal
+resolution scale (2-4), VSync settings, frame limit, FPS counter and logging
+preference in dxwrapper.ini. The patch supplies the compatibility settings.
+The original files are backed up under back.
+
+To start over, clear the settings checkbox in Setup, run install.ps1 with
+-ResetSettings or run INSTALL-DECK.sh with --reset-settings. Explicit --width
+and --height on Deck override the saved size while keeping other preferences.
+
 QUICK INSTALL - STEAM DECK
 
 Steam Deck runs the complete Native 50 experience, including the modern camera
@@ -81,8 +93,8 @@ standard Steam Input Gamepad layout, not a keyboard-and-mouse template.
    Use Gaming Mode for the built-in Deck controls.
 
 INSTALL-DECK.sh locates Steam App ID 245010, creates the same rollback copy,
-installs Native 50 and the Deathtrap Dd7to9 layer, configures the built-in
-display as 1280x800 and sends D3D9 directly to Proton/DXVK. On SteamOS it backs
+installs Native 50 and the Deathtrap Dd7to9 layer, defaults the built-in
+display to 1280x800 and sends D3D9 directly to Proton/DXVK. On SteamOS it backs
 up and removes local D3D9.dll, D3DImm.dll and dgVoodoo.conf files; the extra
 dgVoodoo translation used by the Windows setup is not used on Deck because it
 causes hangs or black-frame flashing under Proton. The script changes only
@@ -90,7 +102,7 @@ this game's Proton prefix, not Steam's user configuration or global Proton
 settings. Clear-on-flip remains enabled to keep untouched fog and portal
 pixels black; Native 50 suppresses only the internal page-restore presentation
 so the game retains its intended approximately 50 FPS cadence. The installer
-also uses a 300% final vibration-output gain for the Deck's lighter haptics;
+defaults to 300% vibration output gain for the Deck's lighter haptics. The
 motor values saturate safely at the XInput maximum. For an external display,
 pass explicit dimensions, for example:
 
@@ -125,7 +137,7 @@ scaled a second time.
 
 DISPLAY MODE AND WINDOW SIZE
 
-The installer detects the current primary monitor in physical pixels and
+On first install, Windows Setup detects the primary monitor in physical pixels and
 writes that size to deathtrap_native.ini. The default mode is a desktop-sized
 borderless window with no exclusive-fullscreen resolution switch:
 
@@ -134,8 +146,8 @@ Mode=borderless
 WindowWidth=2880
 WindowHeight=1800
 
-The dimensions above are an example; the installed values match the machine
-on which INSTALL.cmd runs. Borderless always fills the current monitor.
+The dimensions above are an example. Updates keep your saved window size.
+Borderless always fills the current monitor.
 
 For a normal centered framed window, change Mode to windowed and set the exact
 client size you want, for example:

@@ -33,7 +33,15 @@ try {
     $oldModelHash = Get-TestHash $oldModelDelta
     $oldIni = Join-Path $game 'deathtrap_native.ini'
     [System.IO.File]::WriteAllText($oldDll, 'previous installed DLL')
-    [System.IO.File]::WriteAllText($oldIni, 'previous installed configuration')
+    [System.IO.File]::WriteAllText($oldIni,
+        "[display]`nMode=windowed`nWindowWidth=1440`nWindowHeight=900`n" +
+        "[Models]`n# E3Heroine=0`ne3heroine = 1 ; custom`nE3Heroine=0`n" +
+        "[KeyboardMouse]`nCameraRelativeMovement=0`n[XInput]`nCameraRelativeMovement=1`n",
+        [System.Text.Encoding]::UTF8)
+    $dxIni = Join-Path $game 'dxwrapper.ini'
+    [System.IO.File]::WriteAllText($dxIni,
+        "[Dd7to9]`nDdrawInternalResolutionScale = 2`nDdrawUseExternalD3D9=0`n" +
+        "[d3d9]`nEnableVSync=1`n[General]`nRealDllPath=old.dll`n")
     $oldDllHash = Get-TestHash $oldDll
     $oldIniHash = Get-TestHash $oldIni
     $oldDDrawHash = Get-TestHash (Join-Path $game 'DDraw.dll')
@@ -136,16 +144,15 @@ try {
             (Get-TestHash (Join-Path $payload 'native50-e3-model.n50p'))) {
         throw 'Installer did not install the bundled model delta.'
     }
-    foreach ($setting in @('E3Heroine=0', 'ShowWounds=1', 'KeepBodies=0', 'ExtendedLogs=0')) {
+    foreach ($setting in @('E3Heroine=1', 'CameraRelativeMovement=0', 'CameraRelativeMovement=1', 'ShowWounds=1', 'KeepBodies=0', 'ExtendedLogs=0')) {
         if ($installedIni -notmatch ('(?m)^' + [regex]::Escape($setting) + '\s*$')) {
-            throw "Incorrect installed default: $setting"
+            throw "Incorrect installed setting: $setting"
         }
     }
-    if ($installedIni -eq 'previous installed configuration' -or
-            $installedIni -notmatch '(?m)^Mode=borderless\s*$' -or
-            $installedIni -notmatch '(?m)^WindowWidth=([1-9][0-9]{2,})\s*$' -or
-            $installedIni -notmatch '(?m)^WindowHeight=([1-9][0-9]{2,})\s*$') {
-        throw 'Installer did not install a native-resolution display configuration.'
+    if ($installedIni -notmatch '(?m)^Mode=windowed\s*$' -or
+            $installedIni -notmatch '(?m)^WindowWidth=1440\s*$' -or
+            $installedIni -notmatch '(?m)^WindowHeight=900\s*$') {
+        throw 'Installer reset the display configuration.'
     }
     foreach ($wrapper in @('D3D9.dll', 'D3DImm.dll')) {
         if ((Get-TestHash (Join-Path $game $wrapper)) -ne
@@ -159,9 +166,10 @@ try {
             throw "Installer did not install bundled Deathtrap dxwrapper file $wrapper."
         }
     }
-    if ((Get-TestHash (Join-Path $game 'dxwrapper.ini')) -ne
-            (Get-TestHash (Join-Path $payload 'dxwrapper.ini'))) {
-        throw 'Installer did not install the bundled dxwrapper configuration.'
+    $wrapperText = [System.IO.File]::ReadAllText($dxIni)
+    foreach ($setting in @('DdrawInternalResolutionScale = 2', 'EnableVSync = 1',
+                           'DdrawUseExternalD3D9 = 1', 'RealDllPath = AUTO')) {
+        if (-not $wrapperText.Contains($setting)) { throw "Incorrect wrapper setting: $setting" }
     }
     if ((Get-TestHash (Join-Path $game 'dgVoodoo.conf')) -ne
             (Get-TestHash (Join-Path $payload 'dgVoodoo.conf'))) {
@@ -293,6 +301,19 @@ try {
         if ([regex]::Matches($installedConfig, $namePattern).Count -ne 1) {
             throw "Expected exactly one rendering setting named $($setting[0])."
         }
+    }
+
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+        -File (Join-Path $game 'install.ps1') -SkipGameHashCheck
+    if ($LASTEXITCODE -ne 0 -or $installedIni -cne [System.IO.File]::ReadAllText($oldIni) -or
+            $wrapperText -cne [System.IO.File]::ReadAllText($dxIni)) {
+        throw 'Repeated installation changed settings.'
+    }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass `
+        -File (Join-Path $game 'install.ps1') -SkipGameHashCheck -ResetSettings
+    if ($LASTEXITCODE -ne 0 -or [System.IO.File]::ReadAllText($oldIni) -notmatch '(?m)^E3Heroine=0\s*$' -or
+            (Get-TestHash $dxIni) -ne (Get-TestHash (Join-Path $payload 'dxwrapper.ini'))) {
+        throw 'Explicit INI reset failed.'
     }
 
     Write-Host 'Installer payload upgrade and rollback test passed.'

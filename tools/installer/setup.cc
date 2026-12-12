@@ -83,7 +83,7 @@ LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l) {
       a->label = Control(*a, L"STATIC", L"Game folder (the folder containing DD_CD.EXE)", 0);
       a->path = Control(*a, L"EDIT", setup::DetectGame().c_str(), WS_TABSTOP | ES_AUTOHSCROLL);
       a->browse = Control(*a, L"BUTTON", L"Browse...", WS_TABSTOP, browseId);
-      a->keep = Control(*a, L"BUTTON", L"Keep my current Native 50 settings when updating", WS_TABSTOP | BS_AUTOCHECKBOX);
+      a->keep = Control(*a, L"BUTTON", L"Keep my game and graphics preferences when updating", WS_TABSTOP | BS_AUTOCHECKBOX);
       SendMessageW(a->keep, BM_SETCHECK, BST_CHECKED, 0);
       a->notice = Control(*a, L"STATIC", L"Includes the complete Windows patch and optional E3 model. Previous files are backed up. Saved games are preserved. No PowerShell, .NET or extra runtime installation is needed.", 0);
       a->bar = Control(*a, PROGRESS_CLASSW, L"", 0);
